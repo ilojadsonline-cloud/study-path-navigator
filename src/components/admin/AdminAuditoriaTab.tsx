@@ -245,6 +245,11 @@ export function AdminAuditoriaTab() {
         : mode === "discipline" ? `disciplina(s): ${disc.join(", ")}`
         : mode === "unaudited" ? "apenas nunca revisadas"
         : "apenas com reportes pendentes";
+      if (!j.total) {
+        toast.info(`Nenhuma questão encontrada para auditar (${scopeLabel}).`);
+        setRunning(false);
+        return;
+      }
       toast.success(`Auditoria iniciada — ${scopeLabel} (${j.total} questões)`);
       runLoop(j.id);
     } catch (e: any) {
