@@ -263,7 +263,7 @@ export function PendingPublicationCard() {
           if (res.error) throw res.error;
           consecutiveFailures = 0;
           const cj = res.data?.job;
-          if (cj) setAuditProgress({ done: cj.done ?? 0, total: cj.total ?? ids.length });
+          if (cj) setAuditProgress({ done: cj.processed ?? 0, total: cj.total ?? ids.length });
           if (res.data?.done) {
             toast.success("Auditoria das selecionadas concluída!");
             break;

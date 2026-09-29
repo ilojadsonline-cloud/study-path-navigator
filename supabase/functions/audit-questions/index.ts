@@ -1902,7 +1902,6 @@ serve(async (req) => {
           resetCursor = pageIds[pageIds.length - 1];
           if (pageRows.length < RESET_PAGE) break;
         }
-      }
       } else if (mode === "unaudited") {
         // Questões nunca auditadas podem estar com qualquer status (ex.: approved de importação).
         // Coloca na fila (pending) somente as que não têm auditoria válida; o loop filtra por only_unaudited.
