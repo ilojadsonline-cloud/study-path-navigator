@@ -1902,8 +1902,42 @@ serve(async (req) => {
           resetCursor = pageIds[pageIds.length - 1];
           if (pageRows.length < RESET_PAGE) break;
         }
+      } else if (mode === "unaudited") {
+        // Questões nunca auditadas podem estar com qualquer status (ex.: approved de importação).
+        // Coloca na fila (pending) somente as que não têm auditoria válida; o loop filtra por only_unaudited.
+        let uCursor = 0;
+        const U_PAGE = 500;
+        while (true) {
+          let pageSel = supabase
+            .from("questoes")
+            .select("id")
+            .neq("audit_status", Q_STATUS.DELETED)
+            .neq("audit_status", Q_STATUS.PENDING)
+            .gt("id", uCursor)
+            .order("id", { ascending: true })
+            .limit(U_PAGE);
+          if (scope.disciplinas?.length) pageSel = pageSel.in("disciplina", scope.disciplinas);
+          if (cursoExpr) pageSel = pageSel.or(cursoExpr);
+          const { data: pageRows, error: pageErr } = await pageSel;
+          if (pageErr || !pageRows || pageRows.length === 0) break;
+          const pageIds = (pageRows as any[]).map((r) => r.id);
+          const { data: audited } = await supabase
+            .from("question_audits")
+            .select("questao_id")
+            .in("questao_id", pageIds)
+            .not("status", "eq", "superseded");
+          const auditedSet = new Set((audited ?? []).map((r: any) => r.questao_id));
+          const toQueue = pageIds.filter((id: number) => !auditedSet.has(id));
+          if (toQueue.length) {
+            await supabase
+              .from("questoes")
+              .update({ audit_status: Q_STATUS.PENDING, audit_status_updated_at: new Date().toISOString() })
+              .in("id", toQueue);
+          }
+          uCursor = pageIds[pageIds.length - 1];
+          if (pageRows.length < U_PAGE) break;
+        }
       }
-      // mode === "unaudited": não altera status; loop filtra por only_unaudited.
 
       let countQ = supabase
         .from("questoes")
