@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode, useCallback, useRef } from "react";
 import { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { isPaidCacheValid } from "@/lib/access-validity";
 
 interface Profile {
   nome: string;
@@ -88,7 +89,7 @@ function clearCachedSubscription() {
 }
 
 function hasUsablePaidCache(cached: any) {
-  return Boolean(cached?.subscribed && cached?.isTrial !== true && cached?.trialExpired !== true);
+  return isPaidCacheValid(cached);
 }
 
 function isAuthSessionError(error: unknown) {

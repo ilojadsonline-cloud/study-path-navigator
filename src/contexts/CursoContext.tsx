@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { CourseAccess, isCourseAccessValid } from "@/lib/access-validity";
 
 export interface Curso {
   id: string;
@@ -59,9 +60,10 @@ export const cursoOrFilter = (cursoId: string | null, slug: string = DEFAULT_SLU
 
 
 export function CursoProvider({ children }: { children: ReactNode }) {
-  const { user, isAdmin, subscribed } = useAuth();
+  const { user, isAdmin, subscribed, subscriptionEnd } = useAuth();
   const [todos, setTodos] = useState<Curso[]>([]);
-  const [acessos, setAcessos] = useState<string[]>([]);
+  const [acessos, setAcessos] = useState<CourseAccess[]>([]);
+  const [now, setNow] = useState(Date.now);
   // true quando o usuário NÃO possui nenhum registro em acessos_curso.
   // Só nesse caso aplicamos o fallback legado (assinantes antigos do PMTO).
   const [semRegistroAcesso, setSemRegistroAcesso] = useState(false);
@@ -88,16 +90,12 @@ export function CursoProvider({ children }: { children: ReactNode }) {
       }
       const { data } = await supabase
         .from("acessos_curso")
-        .select("curso_id, ativo, expires_at")
+        .select("curso_id, ativo, starts_at, expires_at")
         .eq("user_id", user.id);
-      const rows = (data as any[]) || [];
-      const now = Date.now();
+      const rows: CourseAccess[] = data || [];
+      setNow(Date.now());
       setSemRegistroAcesso(rows.length === 0);
-      setAcessos(
-        rows
-          .filter((a) => a.ativo && (!a.expires_at || new Date(a.expires_at).getTime() > now))
-          .map((a) => a.curso_id as string),
-      );
+      setAcessos(rows);
     } else {
       setAcessos([]);
       setSemRegistroAcesso(false);
@@ -109,19 +107,51 @@ export function CursoProvider({ children }: { children: ReactNode }) {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!user) return;
+    const updateClock = () => setNow(Date.now());
+    const refreshAccess = async () => {
+      updateClock();
+      const { data, error } = await supabase.from("acessos_curso")
+        .select("curso_id, ativo, starts_at, expires_at").eq("user_id", user.id);
+      if (!error && data) {
+        setAcessos(data);
+        setSemRegistroAcesso(data.length === 0);
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshAccess();
+    };
+    const interval = setInterval(() => void refreshAccess(), 60_000);
+    const deadlines = acessos.flatMap(a => [a.starts_at, a.expires_at])
+      .filter((value): value is string => Boolean(value))
+      .map(value => Date.parse(value)).filter(value => value > Date.now());
+    if (subscriptionEnd && Date.parse(subscriptionEnd) > Date.now()) deadlines.push(Date.parse(subscriptionEnd));
+    const next = deadlines.length ? Math.min(...deadlines) : null;
+    const timer = next === null ? null : setTimeout(updateClock, Math.min(next - Date.now() + 1, 2_147_483_647));
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      if (timer !== null) clearTimeout(timer);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user, acessos, subscriptionEnd, now]);
+
   const temAcesso = useCallback(
     (curso: Curso | null) => {
       if (!curso) return false;
       if (isAdmin) return true;
       // REGRA: o acesso é SEMPRE individualizado por curso comprado.
-      if (acessos.includes(curso.id)) return true;
+      if (acessos.some(a => a.curso_id === curso.id && isCourseAccessValid(a, now))) return true;
       // Legado: assinantes antigos, sem NENHUM registro em acessos_curso,
       // mantêm o CHOA PMTO. Quem já tem registro (ex.: comprou o CBMTO)
       // nunca herda o PMTO por este fallback.
-      if (subscribed && semRegistroAcesso && curso.slug === DEFAULT_SLUG) return true;
+      if (subscribed && subscriptionEnd && Date.parse(subscriptionEnd) > now && semRegistroAcesso && curso.slug === DEFAULT_SLUG) return true;
       return false;
     },
-    [acessos, isAdmin, subscribed, semRegistroAcesso],
+    [acessos, isAdmin, subscribed, subscriptionEnd, semRegistroAcesso, now],
   );
 
   const cursos = useMemo(() => {
