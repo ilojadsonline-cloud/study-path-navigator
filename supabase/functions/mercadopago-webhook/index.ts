@@ -119,6 +119,10 @@ async function grantCursoAccess(
     if (cursosError) throw cursosError;
     if (!cursos?.length) throw new Error(`nenhum curso encontrado para o plano: ${slug}`);
     for (const c of cursos || []) {
+      const { data: existing } = await admin.from("acessos_curso").select("ativo, expires_at")
+        .eq("user_id", userId).eq("curso_id", c.id).maybeSingle();
+      if (existing?.ativo && (existing.expires_at === null
+        || Date.parse(existing.expires_at) >= Date.parse(expiresAtIso))) continue;
       const { error: accessError } = await admin.from("acessos_curso").upsert({
         user_id: userId,
         curso_id: c.id,
