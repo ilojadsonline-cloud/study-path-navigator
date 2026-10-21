@@ -2,10 +2,11 @@ import { act, render, screen, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CursoProvider, useCurso } from "../contexts/CursoContext";
 
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({
-  user: { id: "student" }, isAdmin: false, subscribed: true,
-  subscriptionEnd: "2026-10-22T11:13:00Z",
-}) }));
+vi.mock("@/contexts/AuthContext", () => {
+  const auth = { user: { id: "student" }, isAdmin: false, subscribed: true,
+    subscriptionEnd: "2026-10-22T11:13:00Z" };
+  return { useAuth: () => auth };
+});
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {
   functions: { invoke: async () => ({ error: null }) },
   from: (table: string) => ({ select: () => ({
