@@ -71,7 +71,7 @@ serve(async (req) => {
       .from("payment_events")
       .select("id, email, status, processed_at, raw_payload")
       .eq("gateway", "mercadopago")
-      .in("status", ["approved", "authorized"])
+      .eq("status", "approved")
       .in("email", Array.from(emails))
       .order("processed_at", { ascending: false })
       .limit(20);
@@ -85,7 +85,7 @@ serve(async (req) => {
         .from("payment_events")
         .select("id, email, status, processed_at, raw_payload")
         .eq("gateway", "mercadopago")
-        .in("status", ["approved", "authorized"])
+        .eq("status", "approved")
         .is("email", null)
         .ilike("raw_payload->>external_reference", `%${email}%`)
         .order("processed_at", { ascending: false })
@@ -115,7 +115,9 @@ serve(async (req) => {
         .maybeSingle();
       if (!plano?.cursos_slugs?.length) continue;
 
-      const paidAtValue = raw?.date_approved ?? raw?.date_created ?? event.processed_at;
+      // Receiving/replaying a webhook is not a new payment date.
+      const paidAtValue = raw?.date_approved ?? raw?.date_created;
+      if (!paidAtValue) continue;
       const paidAt = new Date(String(paidAtValue));
       if (!Number.isFinite(paidAt.getTime())) continue;
       const expiresAt = new Date(paidAt.getTime() + Number(plano.dias_acesso) * 86_400_000);
