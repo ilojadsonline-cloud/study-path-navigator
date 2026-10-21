@@ -69,8 +69,30 @@ serve(async (req) => {
     const action = body.action as string;
 
     // ── localizar simulado(s) ativo(s) ──
-    const cursoId = (body.curso_id as string | undefined) ?? null;
-    const cursoSlug = ((body.curso_slug as string | undefined) ?? "").toLowerCase();
+    let cursoId = (body.curso_id as string | undefined) ?? null;
+    let cursoSlug = ((body.curso_slug as string | undefined) ?? "pmto").toLowerCase();
+    const { data: adminRole, error: roleError } = await admin.rpc("has_role", { _user_id: user.id, _role: "admin" });
+    if (roleError) return json({ error: "Não foi possível verificar seu acesso." }, 503);
+    if (!adminRole) {
+      // Resolve the actual exam/course server-side, never trust a caller's slug.
+      if (body.simulado_id) {
+        const { data: exam } = await admin.from("simulados_semanais").select("curso_id")
+          .eq("id", body.simulado_id).maybeSingle();
+        if (!exam) return json({ error: "Simulado indisponível." }, 404);
+        cursoId = exam.curso_id;
+        if (!cursoId) cursoSlug = "pmto";
+      }
+      let courseQuery = admin.from("cursos").select("id, slug");
+      courseQuery = cursoId ? courseQuery.eq("id", cursoId) : courseQuery.eq("slug", cursoSlug);
+      const { data: course } = await courseQuery.maybeSingle();
+      if (!course) return json({ error: "Curso indisponível." }, 403);
+      cursoId = course.id;
+      cursoSlug = course.slug;
+      const { data: allowed, error: accessError } = await admin.rpc("has_curso_access", {
+        _curso_slug: course.slug, _user_id: user.id,
+      });
+      if (accessError || !allowed) return json({ error: "Acesso ao curso expirado ou não autorizado. Renove sua assinatura." }, 403);
+    }
     // Conteúdo legado (curso_id nulo) pertence apenas ao CHOA PMTO.
     const cursoFilter = cursoId
       ? (cursoSlug === "" || cursoSlug === "pmto" ? `curso_id.eq.${cursoId},curso_id.is.null` : `curso_id.eq.${cursoId}`)

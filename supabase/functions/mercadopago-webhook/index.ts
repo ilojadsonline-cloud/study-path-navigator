@@ -119,6 +119,10 @@ async function grantCursoAccess(
     if (cursosError) throw cursosError;
     if (!cursos?.length) throw new Error(`nenhum curso encontrado para o plano: ${slug}`);
     for (const c of cursos || []) {
+      const { data: existing } = await admin.from("acessos_curso").select("ativo, expires_at")
+        .eq("user_id", userId).eq("curso_id", c.id).maybeSingle();
+      if (existing?.ativo && (existing.expires_at === null
+        || Date.parse(existing.expires_at) >= Date.parse(expiresAtIso))) continue;
       const { error: accessError } = await admin.from("acessos_curso").upsert({
         user_id: userId,
         curso_id: c.id,
@@ -346,7 +350,16 @@ serve(async (req) => {
           || (payment?.metadata?.plan as string | undefined)
           || extractPlanoFromExternalRef(payment?.external_reference);
         const planDays = await resolvePlanDays(admin, planoSlugForDays ?? null, payment?.metadata?.days);
-        const expiresAt = new Date(Date.now() + planDays * 24 * 3600 * 1000).toISOString();
+        const paidAtMs = Date.parse(payment.date_approved ?? payment.date_created ?? "");
+        const endMs = paidAtMs + planDays * 86_400_000;
+        if (!Number.isFinite(endMs) || endMs <= Date.now()) {
+          await recordEvent(admin, {
+            user_id: user?.id ?? null, email, payment_id: String(payment.id), amount,
+            gateway: "mercadopago", status, action_taken: "ignored_expired_payment", raw_payload: payment,
+          });
+          return;
+        }
+        const expiresAt = new Date(endMs).toISOString();
         const isAvulso = payment?.metadata?.payment_type === "avulso";
         const source = isAvulso ? "mercadopago_avulso" : "mercadopago";
         const typeLabel = isAvulso ? "pix_ou_boleto" : (paymentMethod || null);
@@ -400,28 +413,14 @@ serve(async (req) => {
         }
 
         const user = await findUserByEmail(admin, email);
-        const nextPayment = sub?.next_payment_date ? new Date(sub.next_payment_date).toISOString() : null;
-        const expiresAt = nextPayment ?? new Date(Date.now() + ACCESS_WINDOW_DAYS * 24 * 3600 * 1000).toISOString();
-
-        if (user) {
-          await reactivateUser(admin, user, expiresAt);
-          await grantCursoAccess(
-            admin, user.id, extractPlanoFromExternalRef(sub?.external_reference),
-            expiresAt, "mercadopago",
-          );
-          try {
-            await admin.from("trial_usage").upsert(
-              { email, user_id: user.id, provider: "mercadopago", converted_to_paid: true },
-              { onConflict: "email" },
-            );
-          } catch { /* ignore */ }
-        }
+        // An authorized agreement can exist without a successful renewal.
+        // Only the approved payment notification may extend course access.
 
         await recordEvent(admin, {
           user_id: user?.id ?? null, email, payment_id: String(sub.id),
           amount: Number(sub?.auto_recurring?.transaction_amount || 0),
           payment_type: "subscription", gateway: "mercadopago", status,
-          action_taken: user ? "access_reactivated" : "user_not_found", raw_payload: sub,
+          action_taken: "awaiting_approved_payment", raw_payload: sub,
         });
         return;
       }

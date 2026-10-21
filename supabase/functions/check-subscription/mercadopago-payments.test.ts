@@ -146,3 +146,15 @@ Deno.test("findApprovedMercadoPagoPayment aceita pagamento >= R$50 (plano comple
     globalThis.fetch = originalFetch;
   }
 });
+
+Deno.test("pagamento mensal expirado não libera acesso sem renovação", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ results: [{
+    id: 1000, status: "approved", transaction_amount: 69.99,
+    date_approved: "2026-09-20T11:13:00Z", metadata: { email: "expiry@example.com", days: 30 },
+  }] }));
+  try {
+    assertEquals(await findApprovedMercadoPagoPayment("test", ["expiry@example.com"],
+      Date.parse("2026-10-21T11:13:00Z")), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
