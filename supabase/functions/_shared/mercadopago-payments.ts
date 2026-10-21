@@ -222,7 +222,8 @@ export async function findApprovedMercadoPagoPayment(
     if (!matchedEmail) continue;
 
     const match = buildSubscriptionMatch(payment);
-    if (match) match.customer_email = matchedEmail;
+    if (!match || Date.parse(match.subscription_end) <= nowMs) continue;
+    match.customer_email = matchedEmail;
     return match;
   }
 
@@ -318,6 +319,11 @@ export async function findActiveMercadoPagoPreapproval(
             trialEndsAt = new Date(endMs).toISOString();
           }
         }
+
+        // Authorization is not proof of a paid renewal. Require a confirmed
+        // charge and a still-current billing period for non-trial access.
+        if (!isTrial && (chargedQty <= 0 || !pre?.next_payment_date
+          || !(Date.parse(pre.next_payment_date) > Date.now()))) continue;
 
         return {
           provider: "mercadopago",
