@@ -1,0 +1,3 @@
+# Access control
+- Use the shared access-validity helpers for client expiry checks; retain full course grants and recompute validity while sessions remain open so a previously valid course cannot stay accessible after its deadline.
+- Treat finite, unexpired paid access as resilient to gateway outages; a cached subscription never extends its expiration and authorization remains enforced by server policies.
