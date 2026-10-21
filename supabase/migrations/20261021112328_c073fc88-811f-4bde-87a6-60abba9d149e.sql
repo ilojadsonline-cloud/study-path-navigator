@@ -1,0 +1,2 @@
+ALTER POLICY course_access_required_legal_texts ON public.discipline_legal_texts
+USING (CASE WHEN auth.uid() IS NULL THEN false ELSE public.has_curso_access(COALESCE((SELECT slug FROM public.cursos WHERE id = curso_id), 'pmto')) END);
