@@ -237,7 +237,7 @@ export function AdminAssinaturasTab() {
           <p className="text-2xl font-bold mt-1">{active.length}</p>
         </CardContent></Card>
         <Card><CardContent className="p-4">
-          <div className="flex items-center gap-2 text-muted-foreground text-xs"><UserX className="w-3.5 h-3.5"/>Bloqueados</div>
+          <div className="flex items-center gap-2 text-muted-foreground text-xs"><UserX className="w-3.5 h-3.5"/>Bloqueados / vencidos</div>
           <p className="text-2xl font-bold mt-1">{blocked.length}</p>
         </CardContent></Card>
         <Card><CardContent className="p-4">
@@ -261,7 +261,7 @@ export function AdminAssinaturasTab() {
           <Tabs defaultValue="active">
             <TabsList>
               <TabsTrigger value="active">Ativos ({active.length})</TabsTrigger>
-              <TabsTrigger value="blocked">Bloqueados ({blocked.length})</TabsTrigger>
+              <TabsTrigger value="blocked">Bloqueados / vencidos ({blocked.length})</TabsTrigger>
               <TabsTrigger value="events">Histórico</TabsTrigger>
             </TabsList>
 
@@ -358,7 +358,9 @@ export function AdminAssinaturasTab() {
                       <TableRow><TableCell colSpan={8} className="text-center text-muted-foreground">Nenhum usuário bloqueado.</TableCell></TableRow>
                     ) : filteredBlocked.map((u) => {
                       const expired = u.access_expires_at && new Date(u.access_expires_at) < new Date();
-                      const reason = u.block_reason === "acesso_expirado_90_dias"
+                      const reason = u.block_reason === "acesso_vencido"
+                        ? "Acesso vencido"
+                        : u.block_reason === "acesso_expirado_90_dias"
                         ? "Acesso expirado (90d)"
                         : u.trial_blocked ? "Acesso expirado"
                         : expired ? "Acesso expirado (90d)"

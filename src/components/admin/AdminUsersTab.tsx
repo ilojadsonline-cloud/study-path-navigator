@@ -18,6 +18,7 @@ interface EnrichedUser {
   is_admin: boolean; is_blocked: boolean; subscribed: boolean; subscription_end: string | null;
   subscription_start?: string | null;
   trial_expired?: boolean; provider?: "stripe" | "mercadopago"; is_trial?: boolean;
+  unlimited?: boolean; access_expired?: boolean; expired_at?: string | null; payment_pending?: boolean;
   _sub_loading?: boolean;
 }
 
@@ -78,7 +79,13 @@ export function AdminUsersTab() {
         setUsers(prev => prev.map(u => {
           const sub = subs[u.user_id];
           if (!sub) return u;
-          return { ...u, subscribed: sub.subscribed, subscription_end: sub.subscription_end, subscription_start: sub.subscription_start ?? null, provider: sub.provider, is_trial: sub.is_trial, trial_expired: sub.trial_expired, _sub_loading: false };
+          return {
+            ...u, subscribed: sub.subscribed, subscription_end: sub.subscription_end, subscription_start: sub.subscription_start ?? null,
+            provider: sub.provider, is_trial: sub.is_trial, trial_expired: sub.trial_expired,
+            unlimited: !!sub.unlimited, access_expired: !!sub.access_expired, expired_at: sub.expired_at ?? null, payment_pending: !!sub.payment_pending,
+            is_blocked: typeof sub.is_blocked === "boolean" ? sub.is_blocked : u.is_blocked,
+            _sub_loading: false,
+          };
         }));
       } catch { /* ignore */ }
     }
@@ -231,12 +238,22 @@ export function AdminUsersTab() {
     return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
   };
 
+  // Acesso só é válido com assinatura vigente: vencimento no passado nunca conta.
+  const hasValidAccess = (u: EnrichedUser) => {
+    if (!u.subscribed) return false;
+    if (u.unlimited) return true;
+    return !!u.subscription_end && new Date(u.subscription_end).getTime() > Date.now();
+  };
+
   const renderSubscriptionCell = (u: EnrichedUser) => {
     if (u.is_admin) return <Badge variant="secondary" className="text-[10px]">Admin</Badge>;
     if (u._sub_loading) return <Skeleton className="h-4 w-20" />;
 
     const daysLeft = getDaysRemaining(u.subscription_end);
-    if (u.subscribed && daysLeft !== null) {
+    if (hasValidAccess(u) && u.unlimited) {
+      return <Badge variant="secondary" className="text-[10px] bg-success/10 text-success">Sem prazo</Badge>;
+    }
+    if (hasValidAccess(u) && daysLeft !== null) {
       return (
         <div className="flex items-center gap-1.5 flex-wrap">
           <div className="flex items-center gap-1">
@@ -253,7 +270,14 @@ export function AdminUsersTab() {
         </div>
       );
     }
-    if (u.trial_expired) return <Badge variant="destructive" className="text-[10px]">Acesso expirado</Badge>;
+    if (u.access_expired || u.trial_expired || u.subscribed) {
+      return (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Badge variant="destructive" className="text-[10px]">Acesso expirado</Badge>
+          {u.payment_pending && <Badge variant="outline" className="text-[10px]">Pagamento a conferir</Badge>}
+        </div>
+      );
+    }
     return <span className="text-xs text-muted-foreground">Sem assinatura</span>;
   };
 
@@ -313,8 +337,12 @@ export function AdminUsersTab() {
                   <TableCell>
                     {u.is_blocked ? (
                       <Badge variant="destructive" className="text-[10px]">Bloqueado</Badge>
-                    ) : (
+                    ) : u._sub_loading && !u.is_admin ? (
+                      <Skeleton className="h-4 w-14" />
+                    ) : u.is_admin || hasValidAccess(u) ? (
                       <Badge variant="secondary" className="text-[10px] bg-success/10 text-success">Ativo</Badge>
+                    ) : (
+                      <Badge variant="destructive" className="text-[10px]">{u.access_expired ? "Vencido" : "Sem acesso"}</Badge>
                     )}
                   </TableCell>
                   <TableCell>{renderSubscriptionCell(u)}</TableCell>
@@ -323,13 +351,17 @@ export function AdminUsersTab() {
                       <span className="text-muted-foreground">—</span>
                     ) : u._sub_loading ? (
                       <Skeleton className="h-4 w-24" />
-                    ) : u.subscribed ? (
+                    ) : u.access_expired && u.expired_at ? (
+                      <span className="text-muted-foreground">
+                        Venceu: <span className="text-destructive font-medium">{new Date(u.expired_at).toLocaleDateString("pt-BR")}</span>
+                      </span>
+                    ) : hasValidAccess(u) ? (
                       <div className="flex flex-col leading-tight">
                         <span className="text-muted-foreground">
                           Pgto: <span className="text-foreground font-medium">{u.subscription_start ? new Date(u.subscription_start).toLocaleDateString("pt-BR") : "—"}</span>
                         </span>
                         <span className="text-muted-foreground">
-                          Vence: <span className="text-foreground font-medium">{u.subscription_end ? new Date(u.subscription_end).toLocaleDateString("pt-BR") : "—"}</span>
+                          Vence: <span className="text-foreground font-medium">{u.subscription_end ? new Date(u.subscription_end).toLocaleDateString("pt-BR") : u.unlimited ? "sem prazo" : "—"}</span>
                         </span>
                       </div>
                     ) : (

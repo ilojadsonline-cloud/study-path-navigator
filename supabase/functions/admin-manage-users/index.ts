@@ -2,6 +2,23 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { getMercadoPagoSubscriptionsByEmail } from "../_shared/mercadopago-payments.ts";
+import { groupCourseAccess, type CourseAccessRow, type CourseAccessSummary } from "./access-status.ts";
+
+async function loadCourseAccess(supabaseAdmin: any, userIds?: string[]): Promise<Map<string, CourseAccessSummary>> {
+  const rows: CourseAccessRow[] = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    let q = supabaseAdmin.from("acessos_curso")
+      .select("user_id, ativo, starts_at, expires_at, origem")
+      .order("id").range(from, from + PAGE - 1);
+    if (userIds) q = q.in("user_id", userIds);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    rows.push(...((data || []) as CourseAccessRow[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return groupCourseAccess(rows, Date.now());
+}
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -292,10 +309,30 @@ serve(async (req) => {
       const now = Date.now();
       const TRIAL_MS = 24 * 60 * 60 * 1000;
 
-      // ── PRIORIDADE 0: fonte da verdade local (app_metadata) ──
-      // Evita "acesso expirado" quando a API do Stripe/MP falha ou o pagamento sai da janela.
+      // ── FONTE DA VERDADE: acessos_curso ──
+      // É o que realmente libera o conteúdo. Quem tem acesso válido aparece como
+      // ativo; quem só tem acesso vencido aparece como vencido, ainda que algum
+      // registro antigo de pagamento exista.
+      const courseAccess = await loadCourseAccess(supabaseAdmin, ids);
+      for (const p of profiles) {
+        const ca = courseAccess.get(p.user_id);
+        if (!ca?.valid) continue;
+        const origem = String(ca.origem ?? "");
+        subscriptions[p.user_id] = {
+          subscribed: true,
+          subscription_end: ca.expires_at,
+          subscription_start: ca.starts_at,
+          unlimited: ca.unlimited,
+          provider: /stripe/i.test(origem) ? "stripe" : /mercado|mp|pagamento/i.test(origem) ? "mercadopago" : undefined,
+          is_trial: false,
+          source: "acessos_curso",
+        };
+      }
+
+      // ── Evidência de pagamento (app_metadata) para quem não tem acesso válido ──
       await Promise.all(
         profiles.map(async (p: any) => {
+          if (subscriptions[p.user_id]) return;
           try {
             const { data: authData } = await supabaseAdmin.auth.admin.getUserById(p.user_id);
             const meta: any = authData?.user?.app_metadata || {};
@@ -425,6 +462,7 @@ serve(async (req) => {
       const { data: adminRoles } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin").in("user_id", ids);
       const adminSet = new Set((adminRoles || []).map((r: any) => r.user_id));
 
+      const blockedNow: Record<string, boolean> = {};
       await Promise.all(
         profiles.map(async (p: any) => {
           if (adminSet.has(p.user_id)) return;
@@ -437,14 +475,36 @@ serve(async (req) => {
             const bannedUntil = (authData?.user as any)?.banned_until as string | undefined;
             const isBanned = bannedUntil ? new Date(bannedUntil) > new Date() : false;
 
+            blockedNow[p.user_id] = isBanned;
             if (sub?.subscribed && isBanned) {
               await supabaseAdmin.auth.admin.updateUserById(p.user_id, { ban_duration: "none" } as any);
+              blockedNow[p.user_id] = false;
             } else if (!sub?.subscribed && trialExpired && !isBanned) {
               await supabaseAdmin.auth.admin.updateUserById(p.user_id, { ban_duration: "876000h" } as any);
+              blockedNow[p.user_id] = true;
             }
           } catch { /* ignore */ }
         })
       );
+
+      // Exibição: quem tem registro de curso mas nenhum válido é mostrado como
+      // vencido. Um pagamento ainda não aplicado ao curso vira apenas um aviso.
+      for (const p of profiles) {
+        const ca = courseAccess.get(p.user_id);
+        const sub = subscriptions[p.user_id];
+        if (ca?.has_rows && !ca.valid) {
+          subscriptions[p.user_id] = {
+            subscribed: false,
+            subscription_end: null,
+            subscription_start: null,
+            trial_expired: true,
+            access_expired: true,
+            expired_at: ca.expired_at,
+            payment_pending: !!sub?.subscribed,
+          };
+        }
+        if (p.user_id in blockedNow) subscriptions[p.user_id].is_blocked = blockedNow[p.user_id];
+      }
 
       logStep("Enrich done", { count: Object.keys(subscriptions).length });
       return new Response(JSON.stringify({ success: true, subscriptions }), {
@@ -525,6 +585,9 @@ serve(async (req) => {
       const list = profiles || [];
       const active: any[] = [];
       const blocked: any[] = [];
+      const courseAccess = await loadCourseAccess(supabaseAdmin);
+      const { data: overviewAdmins } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin");
+      const overviewAdminSet = new Set((overviewAdmins || []).map((r: any) => r.user_id));
 
       // 1) Pre-fetch MercadoPago active subscriptions for all known emails
       const mpToken = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
@@ -573,23 +636,32 @@ serve(async (req) => {
               }
             }
 
+            // Fonte da verdade: acessos_curso. Sem acesso válido = vencido.
+            const ca = courseAccess.get(p.user_id);
+            let accessExpired = false;
+            if (ca?.has_rows && !overviewAdminSet.has(p.user_id)) {
+              access_expires_at = ca.valid ? ca.expires_at : ca.expired_at;
+              accessExpired = !ca.valid;
+            }
+
             return {
               ...p,
               is_blocked: isBlocked,
+              access_expired: accessExpired,
               banned_until: bannedUntil ?? null,
               last_sign_in_at: u?.last_sign_in_at ?? null,
               access_expires_at,
               reactivated_at,
               payment_source,
               trial_blocked: !!meta.trial_blocked,
-              block_reason: meta.block_reason ?? null,
+              block_reason: accessExpired && !isBlocked ? "acesso_vencido" : (meta.block_reason ?? null),
             };
           } catch {
             return { ...p, is_blocked: false, banned_until: null, last_sign_in_at: null };
           }
         }));
         for (const r of results) {
-          if (r.is_blocked) blocked.push(r); else active.push(r);
+          if (r.is_blocked || r.access_expired) blocked.push(r); else active.push(r);
         }
       }
 

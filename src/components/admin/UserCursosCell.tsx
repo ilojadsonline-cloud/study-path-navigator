@@ -72,7 +72,7 @@ export function UserCursosCell({ userId }: { userId: string }) {
 
   if (loading) return <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />;
 
-  const ativos = cursos.filter((c) => acessos.includes(c.id) || c.visivel);
+  const ativos = cursos.filter((c) => acessos.includes(c.id));
 
   return (
     <Popover>
@@ -96,8 +96,8 @@ export function UserCursosCell({ userId }: { userId: string }) {
             <div key={c.id} className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate">{c.nome}</p>
-                {c.visivel && !tem && (
-                  <p className="text-[10px] text-muted-foreground">Aberto a todos os assinantes</p>
+                {!tem && (
+                  <p className="text-[10px] text-muted-foreground">Sem acesso válido</p>
                 )}
               </div>
               <Button

@@ -270,7 +270,8 @@ export async function getMercadoPagoSubscriptionsByEmail(
     if (!paidAtMs || paidAtMs < sinceMs) continue;
 
     const record = buildSubscriptionMatch(payment);
-    if (!record) continue;
+    // Pagamento cujo prazo já venceu não é assinatura ativa.
+    if (!record || Date.parse(record.subscription_end) <= nowMs) continue;
 
     for (const email of extractMercadoPagoPaymentEmails(payment)) {
       if (!emailSet.has(email)) continue;
