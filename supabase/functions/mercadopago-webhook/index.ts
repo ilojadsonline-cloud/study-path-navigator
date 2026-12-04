@@ -10,6 +10,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { extractPlanSlug, isLegacyQuarterlyPayment, LEGACY_QUARTERLY_PLAN } from "../_shared/mercadopago-payments.ts";
+import { applyPaymentToCourses } from "../_shared/course-access.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -94,47 +95,33 @@ function extractEmailFromExternalRef(ref: unknown): string | null {
   return null;
 }
 
-// Concede acesso aos cursos vinculados ao plano pago
+// Concede acesso aos cursos do plano pago, somando os dias ao acesso ainda
+// válido. Retorna o maior vencimento resultante (ms) ou null.
 async function grantCursoAccess(
-  admin: any, userId: string, planoSlug: string | null, expiresAtIso: string, origem: string,
-): Promise<void> {
+  admin: any, userId: string, planoSlug: string | null, paymentId: string,
+  paidAtMs: number, days: number, origem: string,
+): Promise<number | null> {
   try {
     if (!planoSlug) {
       throw new Error("plano_slug ausente no pagamento; acesso não concedido");
     }
-    const slug = planoSlug;
     const { data: plano, error: planoError } = await admin
-      .from("planos").select("slug, cursos_slugs").eq("slug", slug).maybeSingle();
+      .from("planos").select("slug, cursos_slugs").eq("slug", planoSlug).maybeSingle();
     if (planoError) throw planoError;
     const cursosSlugs: string[] = plano?.cursos_slugs?.length
       ? plano.cursos_slugs
-      : slug === LEGACY_QUARTERLY_PLAN.slug ? LEGACY_QUARTERLY_PLAN.cursos_slugs : [];
+      : planoSlug === LEGACY_QUARTERLY_PLAN.slug ? LEGACY_QUARTERLY_PLAN.cursos_slugs : [];
     if (!cursosSlugs.length) {
-      throw new Error(`plano inválido ou sem curso vinculado: ${slug}`);
+      throw new Error(`plano inválido ou sem curso vinculado: ${planoSlug}`);
     }
-    const { data: cursos, error: cursosError } = await admin
-      .from("cursos").select("id, slug").in("slug", cursosSlugs);
-    if (cursosError) throw cursosError;
-    if (!cursos?.length) throw new Error(`nenhum curso encontrado para o plano: ${slug}`);
-    for (const c of cursos || []) {
-      const { data: existing } = await admin.from("acessos_curso").select("ativo, expires_at")
-        .eq("user_id", userId).eq("curso_id", c.id).maybeSingle();
-      if (existing?.ativo && (existing.expires_at === null
-        || Date.parse(existing.expires_at) >= Date.parse(expiresAtIso))) continue;
-      const { error: accessError } = await admin.from("acessos_curso").upsert({
-        user_id: userId,
-        curso_id: c.id,
-        plano_slug: slug,
-        origem,
-        starts_at: new Date().toISOString(),
-        expires_at: expiresAtIso,
-        ativo: true,
-      }, { onConflict: "user_id,curso_id" });
-      if (accessError) throw accessError;
-    }
-    log("curso access granted", { userId, slug, cursos: (cursos || []).map((c: any) => c.slug) });
+    const result = await applyPaymentToCourses(admin, {
+      userId, paymentId, paidAtMs, days, planoSlug, cursosSlugs, origem,
+    });
+    log("curso access granted", { userId, planoSlug, cursos: result.cursos });
+    return result.maxExpiresMs;
   } catch (e) {
     log("grantCursoAccess failed", { error: String(e) });
+    return null;
   }
 }
 
@@ -348,7 +335,18 @@ serve(async (req) => {
           ?? (isLegacyQuarterlyPayment(payment) ? LEGACY_QUARTERLY_PLAN.slug : null);
         const planDays = await resolvePlanDays(admin, planoSlugForDays ?? null, payment?.metadata?.days);
         const paidAtMs = Date.parse(payment.date_approved ?? payment.date_created ?? "");
-        const endMs = paidAtMs + planDays * 86_400_000;
+        let endMs = paidAtMs + planDays * 86_400_000;
+        const isAvulso = payment?.metadata?.payment_type === "avulso";
+        const source = isAvulso ? "mercadopago_avulso" : "mercadopago";
+        const typeLabel = isAvulso ? "pix_ou_boleto" : (paymentMethod || null);
+
+        // Pagou antes de vencer: os dias do pacote somam ao que ainda resta.
+        if (user && Number.isFinite(endMs)) {
+          const stackedMs = await grantCursoAccess(
+            admin, user.id, planoSlugForDays ?? null, String(payment.id), paidAtMs, planDays, source,
+          );
+          if (stackedMs !== null && stackedMs > endMs) endMs = stackedMs;
+        }
         if (!Number.isFinite(endMs) || endMs <= Date.now()) {
           await recordEvent(admin, {
             user_id: user?.id ?? null, email, payment_id: String(payment.id), amount,
@@ -357,13 +355,9 @@ serve(async (req) => {
           return;
         }
         const expiresAt = new Date(endMs).toISOString();
-        const isAvulso = payment?.metadata?.payment_type === "avulso";
-        const source = isAvulso ? "mercadopago_avulso" : "mercadopago";
-        const typeLabel = isAvulso ? "pix_ou_boleto" : (paymentMethod || null);
 
         if (user) {
           await reactivateUser(admin, user, expiresAt, source, typeLabel);
-          await grantCursoAccess(admin, user.id, planoSlugForDays ?? null, expiresAt, source);
           try {
             await admin.from("trial_usage").upsert(
               {

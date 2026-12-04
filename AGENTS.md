@@ -4,3 +4,4 @@
 - Require the course-access server function before service-role weekly-exam operations; resolve the course from the actual exam rather than caller-provided labels to prevent access bypasses.
 - Payment webhook delivery and recurring authorization never count as paid renewal dates; use approved payment timestamps and preserve longer existing course grants.
 - Derive access days and course from the purchased plan carried by the payment itself (shared plan helpers in `_shared/mercadopago-payments.ts`); never gate real payments on a hard-coded plan price, because prices change.
+- Grant paid course access only through `applyPaymentToCourses` (`_shared/course-access.ts`): it stacks plan days on still-valid access and records each payment once in `pagamentos_aplicados`, so replays never add days twice.

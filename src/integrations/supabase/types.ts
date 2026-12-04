@@ -793,6 +793,51 @@ export type Database = {
           },
         ]
       }
+      pagamentos_aplicados: {
+        Row: {
+          created_at: string
+          curso_id: string
+          dias: number
+          expires_at_resultante: string | null
+          id: string
+          paid_at: string
+          payment_id: string
+          plano_slug: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          curso_id: string
+          dias?: number
+          expires_at_resultante?: string | null
+          id?: string
+          paid_at: string
+          payment_id: string
+          plano_slug?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          curso_id?: string
+          dias?: number
+          expires_at_resultante?: string | null
+          id?: string
+          paid_at?: string
+          payment_id?: string
+          plano_slug?: string | null
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pagamentos_aplicados_curso_id_fkey"
+            columns: ["curso_id"]
+            isOneToOne: false
+            referencedRelation: "cursos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       payment_events: {
         Row: {
           action_taken: string | null

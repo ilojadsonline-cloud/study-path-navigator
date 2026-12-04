@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { extractPlanSlug, isLegacyQuarterlyPayment, LEGACY_QUARTERLY_PLAN } from "../_shared/mercadopago-payments.ts";
+import { applyPaymentToCourses } from "../_shared/course-access.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -64,7 +65,7 @@ serve(async (req) => {
 
     const { data: events, error: eventsError } = await admin
       .from("payment_events")
-      .select("id, email, status, processed_at, raw_payload")
+      .select("id, email, status, processed_at, payment_id, raw_payload")
       .eq("gateway", "mercadopago")
       .eq("status", "approved")
       .in("email", Array.from(emails))
@@ -78,7 +79,7 @@ serve(async (req) => {
     for (const email of emails) {
       const { data: byRef } = await admin
         .from("payment_events")
-        .select("id, email, status, processed_at, raw_payload")
+        .select("id, email, status, processed_at, payment_id, raw_payload")
         .eq("gateway", "mercadopago")
         .eq("status", "approved")
         .is("email", null)
@@ -88,10 +89,10 @@ serve(async (req) => {
       if (byRef?.length) extraEvents.push(...byRef);
     }
 
-    const allEvents = [...(events ?? []), ...extraEvents].sort(
-      (a, b) => new Date(String(b.processed_at)).getTime() - new Date(String(a.processed_at)).getTime(),
-    );
-
+    // Do mais antigo para o mais recente: cada pagamento soma os dias do
+    // pacote ao acesso que ainda estiver válido naquele momento.
+    const paidMs = (e: any) => Date.parse(String(e.raw_payload?.date_approved ?? e.raw_payload?.date_created ?? e.processed_at));
+    const allEvents = [...(events ?? []), ...extraEvents].sort((a, b) => paidMs(a) - paidMs(b));
 
     const grants: string[] = [];
     for (const event of allEvents) {
@@ -119,46 +120,19 @@ serve(async (req) => {
       if (!paidAtValue) continue;
       const paidAt = new Date(String(paidAtValue));
       if (!Number.isFinite(paidAt.getTime())) continue;
-      const expiresAt = new Date(paidAt.getTime() + Number(plano.dias_acesso) * 86_400_000);
-      if (expiresAt.getTime() <= Date.now()) continue;
+      const paymentId = String(raw?.id ?? event.payment_id ?? "");
+      if (!paymentId) continue;
 
-      const { data: cursos } = await admin
-        .from("cursos")
-        .select("id, slug")
-        .in("slug", plano.cursos_slugs);
-
-      for (const curso of cursos ?? []) {
-        // Os eventos vêm do mais recente para o mais antigo; não permita que
-        // uma compra antiga encurte um acesso já reconciliado nesta execução.
-        if (grants.includes(curso.slug)) continue;
-
-        // Nunca encurtar um acesso já existente (ex.: concedido manualmente
-        // pelo admin ou por um plano mais longo).
-        const { data: existente } = await admin
-          .from("acessos_curso")
-          .select("expires_at, ativo")
-          .eq("user_id", user.id)
-          .eq("curso_id", curso.id)
-          .maybeSingle();
-        const existenteMs = existente?.expires_at ? new Date(existente.expires_at).getTime() : null;
-        if (existente?.ativo && (existente.expires_at === null || (existenteMs ?? 0) >= expiresAt.getTime())) {
-          grants.push(curso.slug);
-          continue;
-        }
-
-        const { error: accessError } = await admin.from("acessos_curso").upsert({
-          user_id: user.id,
-          curso_id: curso.id,
-          plano_slug: plano.slug,
-          origem: "mercadopago_reconciliado",
-          starts_at: paidAt.toISOString(),
-          expires_at: expiresAt.toISOString(),
-          ativo: true,
-        }, { onConflict: "user_id,curso_id" });
-        if (accessError) throw accessError;
-        grants.push(curso.slug);
-      }
-
+      const result = await applyPaymentToCourses(admin, {
+        userId: user.id,
+        paymentId,
+        paidAtMs: paidAt.getTime(),
+        days: Number(plano.dias_acesso),
+        planoSlug: plano.slug,
+        cursosSlugs: plano.cursos_slugs,
+        origem: "mercadopago_reconciliado",
+      });
+      grants.push(...result.cursos);
     }
 
     return new Response(JSON.stringify({ reconciled: grants.length > 0, cursos: [...new Set(grants)] }), {
