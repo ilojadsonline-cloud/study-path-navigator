@@ -9,6 +9,7 @@
 
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { extractPlanSlug, isLegacyQuarterlyPayment, LEGACY_QUARTERLY_PLAN } from "../_shared/mercadopago-payments.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -16,7 +17,8 @@ const corsHeaders = {
 };
 
 const ACCESS_WINDOW_DAYS = 30;
-const PLAN_AMOUNT = 49.99; // menor plano ativo é R$ 69,99 (mensal PMTO)
+// Só descarta cobranças de validação de cartão; fica abaixo de qualquer plano.
+const MIN_REAL_PAYMENT = 10;
 
 // Duração do acesso conforme o plano comprado (planos.dias_acesso: mensal=30, anual=365)
 async function resolvePlanDays(
@@ -92,12 +94,6 @@ function extractEmailFromExternalRef(ref: unknown): string | null {
   return null;
 }
 
-function extractPlanoFromExternalRef(ref: unknown): string | null {
-  if (typeof ref !== "string") return null;
-  const match = ref.match(/choa-(?:paid|sub)-\d+-([^:]+)::/i);
-  return match ? match[1] : null;
-}
-
 // Concede acesso aos cursos vinculados ao plano pago
 async function grantCursoAccess(
   admin: any, userId: string, planoSlug: string | null, expiresAtIso: string, origem: string,
@@ -110,10 +106,12 @@ async function grantCursoAccess(
     const { data: plano, error: planoError } = await admin
       .from("planos").select("slug, cursos_slugs").eq("slug", slug).maybeSingle();
     if (planoError) throw planoError;
-    if (!plano?.cursos_slugs?.length) {
+    const cursosSlugs: string[] = plano?.cursos_slugs?.length
+      ? plano.cursos_slugs
+      : slug === LEGACY_QUARTERLY_PLAN.slug ? LEGACY_QUARTERLY_PLAN.cursos_slugs : [];
+    if (!cursosSlugs.length) {
       throw new Error(`plano inválido ou sem curso vinculado: ${slug}`);
     }
-    const cursosSlugs: string[] = plano.cursos_slugs;
     const { data: cursos, error: cursosError } = await admin
       .from("cursos").select("id, slug").in("slug", cursosSlugs);
     if (cursosError) throw cursosError;
@@ -328,7 +326,7 @@ serve(async (req) => {
           return;
         }
 
-        if (amount > 0 && amount + 0.01 < PLAN_AMOUNT) {
+        if (amount > 0 && amount < MIN_REAL_PAYMENT) {
           await recordEvent(admin, {
             email, payment_id: String(payment.id), amount, payment_type: paymentMethod,
             gateway: "mercadopago", status, action_taken: "ignored_low_amount",
@@ -346,9 +344,8 @@ serve(async (req) => {
         }
 
         const user = await findUserByEmail(admin, email);
-        const planoSlugForDays = (payment?.metadata?.plano_slug as string | undefined)
-          || (payment?.metadata?.plan as string | undefined)
-          || extractPlanoFromExternalRef(payment?.external_reference);
+        const planoSlugForDays = extractPlanSlug(payment)
+          ?? (isLegacyQuarterlyPayment(payment) ? LEGACY_QUARTERLY_PLAN.slug : null);
         const planDays = await resolvePlanDays(admin, planoSlugForDays ?? null, payment?.metadata?.days);
         const paidAtMs = Date.parse(payment.date_approved ?? payment.date_created ?? "");
         const endMs = paidAtMs + planDays * 86_400_000;

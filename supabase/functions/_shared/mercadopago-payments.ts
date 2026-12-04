@@ -6,27 +6,44 @@ export const MP_DEFAULT_ACCESS_DAYS = 30;
 // Janela de busca de pagamentos no Mercado Pago (precisa cobrir o plano anual).
 export const MP_LOOKBACK_DAYS = 400;
 
-// Extrai a duração real do acesso a partir do pagamento (metadata.days ou slug do plano)
+// Assinaturas antigas (antes da separação por curso) eram sempre o plano
+// trimestral do CHOA PMTO e não trazem o plano na referência.
+export const LEGACY_QUARTERLY_PLAN = { slug: "pmto-trimestral", dias_acesso: 90, cursos_slugs: ["pmto"] };
+
+// Plano comprado, lido do próprio pagamento (metadata ou external_reference).
+export function extractPlanSlug(payment: any): string | null {
+  const meta = payment?.metadata?.plano_slug ?? payment?.metadata?.plan;
+  if (typeof meta === "string" && meta.trim()) return meta.trim().toLowerCase();
+  const ref = typeof payment?.external_reference === "string" ? payment.external_reference : "";
+  const match = ref.match(/choa-(?:paid|sub)-\d+-([^:]+)::/i);
+  return match ? match[1].trim().toLowerCase() : null;
+}
+
+export function isLegacyQuarterlyPayment(payment: any): boolean {
+  if (extractPlanSlug(payment)) return false;
+  const ref = typeof payment?.external_reference === "string" ? payment.external_reference : "";
+  return /^choa-sub-\d+-[^:\s]+@[^:\s]+$/i.test(ref);
+}
+
+// Dias de acesso conforme o pacote comprado: metadata.days, plano ou assinatura antiga.
 export function resolveAccessDays(payment: any): number {
   const metaDays = Number(payment?.metadata?.days);
   if (Number.isFinite(metaDays) && metaDays > 0) return metaDays;
 
-  const slug = String(
-    payment?.metadata?.plano_slug ?? payment?.metadata?.plan ?? payment?.external_reference ?? "",
-  ).toLowerCase();
+  const slug = extractPlanSlug(payment) ?? "";
   if (slug.includes("anual")) return 365;
   if (slug.includes("trimestral")) return 90;
   if (slug.includes("mensal")) return 30;
+  if (isLegacyQuarterlyPayment(payment)) return LEGACY_QUARTERLY_PLAN.dias_acesso;
   return MP_DEFAULT_ACCESS_DAYS;
 }
 
 const SEARCH_LIMIT = 100;
 const MAX_SEARCH_PAGES = 10;
 
-// Valor mínimo (BRL) que caracteriza pagamento real do plano trimestral.
-// Pagamentos abaixo disso (ex.: autorização de R$ 0 ou R$ 4,99 do Mercado Pago)
-// NÃO devem liberar acesso de 90 dias.
-const MP_MIN_PAID_AMOUNT = 50;
+// Só descarta cobranças de validação de cartão (R$ 0 a R$ 4,99). Fica abaixo de
+// qualquer plano para que mudanças de preço nunca bloqueiem um pagamento real.
+const MP_MIN_PAID_AMOUNT = 10;
 
 function getPaymentAmount(payment: any): number {
   const candidates = [

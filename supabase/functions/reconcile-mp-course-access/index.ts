@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { extractPlanSlug, isLegacyQuarterlyPayment, LEGACY_QUARTERLY_PLAN } from "../_shared/mercadopago-payments.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -10,12 +11,6 @@ function normalizeEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim().toLowerCase();
   return normalized.includes("@") ? normalized : null;
-}
-
-function extractPlanoSlug(reference: unknown): string | null {
-  if (typeof reference !== "string") return null;
-  const match = reference.match(/choa-(?:paid|sub)-\d+-([^:]+)::/i);
-  return match?.[1]?.trim() || null;
 }
 
 serve(async (req) => {
@@ -101,18 +96,22 @@ serve(async (req) => {
     const grants: string[] = [];
     for (const event of allEvents) {
       const raw = event.raw_payload as Record<string, unknown> | null;
-      const planoSlug = extractPlanoSlug(raw?.external_reference)
-        ?? (typeof raw?.metadata === "object" && raw.metadata !== null
-          ? String((raw.metadata as Record<string, unknown>).plano_slug ?? (raw.metadata as Record<string, unknown>).plan ?? "")
-          : null);
+      const legacy = isLegacyQuarterlyPayment(raw);
+      const planoSlug = extractPlanSlug(raw) ?? (legacy ? LEGACY_QUARTERLY_PLAN.slug : null);
       if (!planoSlug) continue;
 
-      const { data: plano } = await admin
-        .from("planos")
-        .select("slug, dias_acesso, cursos_slugs, ativo")
-        .eq("slug", planoSlug)
-        .eq("ativo", true)
-        .maybeSingle();
+      let plano: { slug: string; dias_acesso: number; cursos_slugs: string[] } | null = null;
+      if (legacy) {
+        plano = LEGACY_QUARTERLY_PLAN;
+      } else {
+        // O prazo vem do pacote comprado, mesmo que ele não esteja mais à venda.
+        const { data } = await admin
+          .from("planos")
+          .select("slug, dias_acesso, cursos_slugs")
+          .eq("slug", planoSlug)
+          .maybeSingle();
+        plano = data;
+      }
       if (!plano?.cursos_slugs?.length) continue;
 
       // Receiving/replaying a webhook is not a new payment date.

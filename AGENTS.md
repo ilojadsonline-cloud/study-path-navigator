@@ -3,3 +3,4 @@
 - Treat finite, unexpired paid access as resilient to gateway outages; a cached subscription never extends its expiration and authorization remains enforced by server policies.
 - Require the course-access server function before service-role weekly-exam operations; resolve the course from the actual exam rather than caller-provided labels to prevent access bypasses.
 - Payment webhook delivery and recurring authorization never count as paid renewal dates; use approved payment timestamps and preserve longer existing course grants.
+- Derive access days and course from the purchased plan carried by the payment itself (shared plan helpers in `_shared/mercadopago-payments.ts`); never gate real payments on a hard-coded plan price, because prices change.
