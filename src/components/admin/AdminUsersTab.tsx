@@ -251,7 +251,7 @@ export function AdminUsersTab() {
 
     const daysLeft = getDaysRemaining(u.subscription_end);
     if (hasValidAccess(u) && u.unlimited) {
-      return <Badge variant="secondary" className="text-[10px] bg-success/10 text-success">Sem prazo</Badge>;
+      return <Badge variant="outline" className="text-[10px] border-warning text-warning">Sem vencimento — definir pacote</Badge>;
     }
     if (hasValidAccess(u) && daysLeft !== null) {
       return (

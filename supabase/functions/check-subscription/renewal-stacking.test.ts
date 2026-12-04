@@ -15,10 +15,10 @@ Deno.test("pagou depois de vencer: os dias contam a partir do pagamento", () => 
   assertEquals(stackedExpiryMs(null, PAID, 365), PAID + 365 * DAY);
 });
 
-Deno.test("acesso revogado não soma dias antigos; acesso sem prazo é mantido", () => {
+Deno.test("acesso revogado não soma dias antigos; não existe acesso sem prazo", () => {
   const revoked = { ativo: false, expires_at: new Date(PAID + 10 * DAY).toISOString() };
   assertEquals(stackedExpiryMs(revoked, PAID, 30), PAID + 30 * DAY);
-  assertEquals(stackedExpiryMs({ ativo: true, expires_at: null }, PAID, 30), null);
+  assertEquals(stackedExpiryMs({ ativo: true, expires_at: null }, PAID, 30), PAID + 30 * DAY);
 });
 
 // Banco em memória mínimo para exercitar a regra de ponta a ponta.

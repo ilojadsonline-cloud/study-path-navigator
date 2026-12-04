@@ -10,11 +10,13 @@ export interface ExistingAccess {
   starts_at?: string | null;
 }
 
-/** Novo vencimento em ms; null significa acesso sem prazo (liberação manual), que é mantido. */
+/**
+ * Novo vencimento em ms. Não existe acesso sem prazo: todo acesso vence pelos
+ * dias do pacote. Um registro antigo sem data conta como "sem dias restantes".
+ */
 export function stackedExpiryMs(
   existing: ExistingAccess | null | undefined, paidAtMs: number, days: number,
-): number | null {
-  if (existing?.ativo && existing.expires_at === null) return null;
+): number {
   const currentEnd = existing?.ativo && existing.expires_at ? Date.parse(existing.expires_at) : NaN;
   const base = Number.isFinite(currentEnd) && currentEnd > paidAtMs ? currentEnd : paidAtMs;
   return base + days * DAY_MS;
@@ -67,7 +69,7 @@ export async function applyPaymentToCourses(
     };
 
     const newEndMs = stackedExpiryMs(existing, input.paidAtMs, input.days);
-    const newEndIso = newEndMs === null ? null : new Date(newEndMs).toISOString();
+    const newEndIso = new Date(newEndMs).toISOString();
 
     // Trava de idempotência: o mesmo pagamento nunca soma dias duas vezes.
     const { error: ledgerError } = await admin.from("pagamentos_aplicados").insert({
@@ -80,8 +82,8 @@ export async function applyPaymentToCourses(
       throw ledgerError;
     }
 
-    // Acesso sem prazo é mantido; pagamento cujo prazo já passou não libera nada.
-    if (newEndMs === null || newEndMs <= nowMs) { track(existing?.expires_at, existing?.ativo); continue; }
+    // Pagamento cujo prazo já passou não libera nada.
+    if (newEndMs <= nowMs) { track(existing?.expires_at, existing?.ativo); continue; }
 
     const stillValid = Boolean(existing?.ativo && existing.expires_at && Date.parse(existing.expires_at) > input.paidAtMs);
     const { error: accessError } = await admin.from("acessos_curso").upsert({

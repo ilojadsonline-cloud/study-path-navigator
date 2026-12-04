@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isCourseAccessValid, isPaidCacheValid } from "../lib/access-validity";
+import { isCourseAccessValid, stackAccessDays, isPaidCacheValid } from "../lib/access-validity";
 
 const now = Date.parse("2026-10-21T11:13:00Z");
 describe("course access expiration", () => {
@@ -23,5 +23,18 @@ describe("course access expiration", () => {
     expect(isPaidCacheValid({ subscribed: true, subscriptionEnd: "2026-10-21T11:12:59Z" }, now)).toBe(false);
     expect(isPaidCacheValid({ subscribed: true, subscriptionEnd: "2026-10-22T11:13:00Z" }, now)).toBe(true);
     expect(isPaidCacheValid({ subscribed: true, subscriptionEnd: null }, now)).toBe(false);
+  });
+});
+describe("liberação por pacote de dias (sem acesso sem prazo)", () => {
+  const DAY = 86_400_000;
+  it("conta os dias do pacote a partir de hoje quando não há acesso válido", () => {
+    expect(stackAccessDays(null, now, 30)).toBe(new Date(now + 30 * DAY).toISOString());
+    expect(stackAccessDays({ ativo: true, expires_at: null }, now, 365)).toBe(new Date(now + 365 * DAY).toISOString());
+    expect(stackAccessDays({ ativo: true, expires_at: new Date(now - DAY).toISOString() }, now, 30))
+      .toBe(new Date(now + 30 * DAY).toISOString());
+  });
+  it("soma os dias ao prazo que ainda resta", () => {
+    expect(stackAccessDays({ ativo: true, expires_at: new Date(now + 10 * DAY).toISOString() }, now, 30))
+      .toBe(new Date(now + 40 * DAY).toISOString());
   });
 });
