@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { CreditCard, Check, Shield, Star, Clock, Loader2, Mail, AlertTriangle, LogOut, QrCode, Barcode } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { FunctionsHttpError } from "@supabase/supabase-js";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -18,6 +19,30 @@ type Plano = {
 
 const formatPreco = (centavos: number) =>
   (centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+// Mostra o motivo real informado pelo servidor, e não a mensagem genérica de falha.
+const readInvokeError = async (error: unknown): Promise<string> => {
+  if (error instanceof FunctionsHttpError) {
+    try {
+      const body = await error.context.json();
+      if (body?.error) return String(body.error);
+    } catch {
+      // resposta sem corpo legível
+    }
+  }
+  return "Não foi possível abrir o pagamento agora. Tente novamente em instantes.";
+};
+
+// O Mercado Pago não abre dentro de uma janela embutida: nesse caso abre em nova aba.
+const openCheckout = (url: string) => {
+  let framed = false;
+  try { framed = window.self !== window.top; } catch { framed = true; }
+  if (framed) {
+    const opened = window.open(url, "_blank", "noopener,noreferrer");
+    if (opened) return;
+  }
+  window.location.href = url;
+};
 
 const Assinatura = () => {
   const [planos, setPlanos] = useState<Plano[]>([]);
@@ -111,10 +136,10 @@ const Assinatura = () => {
     if (!email) return;
     setLoadingCard(true);
     try {
-      const { data, error } = await supabase.functions.invoke("create-mp-checkout", { body: { email, planoSlug } });
-      if (error) throw error;
+      const { data, error } = await supabase.functions.invoke("create-mp-checkout", { body: { email, planoSlug, hasAccount: !!user } });
+      if (error) { toast({ title: "Erro ao iniciar pagamento", description: await readInvokeError(error), variant: "destructive" }); return; }
       if (data?.error) { toast({ title: "Erro", description: data.error, variant: "destructive" }); return; }
-      if (data?.url) window.location.href = data.url;
+      if (data?.url) openCheckout(data.url);
     } catch (err: any) {
       toast({ title: "Erro ao iniciar pagamento", description: err.message, variant: "destructive" });
     } finally { setLoadingCard(false); }
@@ -128,9 +153,9 @@ const Assinatura = () => {
       const { data, error } = await supabase.functions.invoke("create-mp-pix-boleto", {
         body: { email, userId: user?.id ?? null, planoSlug },
       });
-      if (error) throw error;
+      if (error) { toast({ title: "Erro ao iniciar pagamento", description: await readInvokeError(error), variant: "destructive" }); return; }
       if (data?.error) { toast({ title: "Erro", description: data.error, variant: "destructive" }); return; }
-      if (data?.checkoutUrl) window.location.href = data.checkoutUrl;
+      if (data?.checkoutUrl) openCheckout(data.checkoutUrl);
     } catch (err: any) {
       toast({ title: "Erro ao iniciar pagamento", description: err.message, variant: "destructive" });
     } finally { setLoadingPix(false); }

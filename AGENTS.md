@@ -6,3 +6,4 @@
 - Derive access days and course from the purchased plan carried by the payment itself (shared plan helpers in `_shared/mercadopago-payments.ts`); never gate real payments on a hard-coded plan price, because prices change.
 - Grant paid course access only through `applyPaymentToCourses` (`_shared/course-access.ts`): it stacks plan days on still-valid access and records each payment once in `pagamentos_aplicados`, so replays never add days twice.
 - Every course grant carries a finite `expires_at` derived from a plan's days, manual admin grants included (`stackAccessDays` in `src/lib/access-validity.ts`); the owner does not allow open-ended access.
+- Build Mercado Pago return URLs only with `resolveReturnOrigin` (`_shared/return-origin.ts`); Mercado Pago rejects preview hosts containing `--`, so unknown origins fall back to the official domain.

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { resolveReturnOrigin } from "../_shared/return-origin.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -71,7 +72,9 @@ serve(async (req) => {
     const dias = plano ? Number(plano.dias_acesso) : 30;
     const frequency = dias >= 360 ? 12 : Math.max(1, Math.round(dias / 30));
 
-    const origin = req.headers.get("origin") || "https://www.metodochoa.com.br";
+    const origin = resolveReturnOrigin(req.headers.get("origin"));
+    // Quem já tem conta volta para a confirmação; quem ainda não tem, para o cadastro.
+    const returnPath = body?.hasAccount === true ? "/pagamento/sucesso" : "/cadastro?mp_status=success";
     // formato: choa-sub-{ts}-{planoSlug}::{email}
     const externalReference = `choa-sub-${Date.now()}-${planoSlug}::${payerEmail}`;
 
@@ -79,7 +82,7 @@ serve(async (req) => {
       reason,
       external_reference: externalReference,
       payer_email: payerEmail,
-      back_url: `${origin}/cadastro?mp_status=success`,
+      back_url: `${origin}${returnPath}`,
       status: "pending",
       auto_recurring: {
         frequency,
@@ -107,7 +110,8 @@ serve(async (req) => {
       logStep("Erro MP preapproval", { status: mpRes.status, data: mpData });
       return new Response(
         JSON.stringify({
-          error: mpData?.message || "Falha ao criar assinatura no Mercado Pago",
+          error: "O Mercado Pago não aceitou a criação do pagamento com cartão. Tente novamente ou use Pix/Boleto.",
+          mp_message: mpData?.message ?? null,
           details: mpData,
         }),
         {

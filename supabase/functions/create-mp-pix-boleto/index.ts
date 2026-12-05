@@ -2,6 +2,7 @@
 // (cartão excluído). Após aprovado pelo webhook, libera acesso conforme o plano.
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { resolveReturnOrigin } from "../_shared/return-origin.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -55,7 +56,7 @@ serve(async (req) => {
     const days = plano ? Number(plano.dias_acesso) : FALLBACK_DAYS;
     const title = plano ? `Método CHOA — ${plano.nome}` : "Método CHOA — Acesso Mensal (30 dias)";
 
-    const origin = req.headers.get("origin") || "https://www.metodochoa.com.br";
+    const origin = resolveReturnOrigin(req.headers.get("origin"));
     const externalReference = `choa-paid-${Date.now()}-${planoSlug}::${email}`;
     const webhookUrl = `${Deno.env.get("SUPABASE_URL") ?? ""}/functions/v1/mercadopago-webhook`;
 
