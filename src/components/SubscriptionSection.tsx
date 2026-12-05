@@ -186,7 +186,7 @@ export const SubscriptionSection = () => {
           {/* Avulso info */}
           {details.status === "active_oneoff" && (
             <p className="text-xs text-muted-foreground">
-              Você pagou via Pix/Boleto. Não há renovação automática — seu
+              Seu pagamento foi único. Não há renovação automática — seu
               acesso expira em <strong>{fmt(details.endDate)}</strong>. Para
               continuar após essa data, basta realizar um novo pagamento.
             </p>

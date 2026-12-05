@@ -750,8 +750,8 @@ const Landing = () => {
               ))}
             </div>
             <p className="text-[11px] text-muted-foreground mt-4">
-              💳 <strong className="text-foreground">Cartão de crédito</strong> com renovação automática, ou{" "}
-              <strong className="text-foreground">Pix / Boleto</strong> com pagamento único (sem renovação).
+              💳 <strong className="text-foreground">Cartão</strong>, <strong className="text-foreground">Pix</strong> ou{" "}
+              <strong className="text-foreground">Boleto</strong>, com pagamento único (sem renovação automática).
               O acesso é liberado apenas para o curso adquirido.
             </p>
           </motion.div>
@@ -775,8 +775,8 @@ const Landing = () => {
                 Pague do <span className="text-gradient-primary">jeito que preferir</span>
               </h3>
               <p className="text-sm text-muted-foreground max-w-xl mx-auto">
-                Pagamento processado pelo <strong className="text-foreground">Mercado Pago</strong>: cartão de crédito (renovação automática) ou
-                <strong className="text-foreground"> Pix / Boleto</strong> (pagamento único, com 30 ou 365 dias de acesso conforme o plano).
+                Pagamento processado pelo <strong className="text-foreground">Mercado Pago</strong>: cartão,
+                <strong className="text-foreground"> Pix ou Boleto</strong> (pagamento único, com 30 ou 365 dias de acesso conforme o plano).
               </p>
 
             </div>

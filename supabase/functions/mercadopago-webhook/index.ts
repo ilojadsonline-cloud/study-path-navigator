@@ -338,7 +338,9 @@ serve(async (req) => {
         let endMs = paidAtMs + planDays * 86_400_000;
         const isAvulso = payment?.metadata?.payment_type === "avulso";
         const source = isAvulso ? "mercadopago_avulso" : "mercadopago";
-        const typeLabel = isAvulso ? "pix_ou_boleto" : (paymentMethod || null);
+        const typeLabel = isAvulso
+          ? (payment?.metadata?.metodo === "cartao" ? "cartao_avulso" : "pix_ou_boleto")
+          : (paymentMethod || null);
 
         // Pagou antes de vencer: os dias do pacote somam ao que ainda resta.
         if (user && Number.isFinite(endMs)) {

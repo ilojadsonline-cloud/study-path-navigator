@@ -142,7 +142,7 @@ const Index = () => {
             {[
               { n: "1", title: "Crie sua conta", desc: "Cadastro gratuito com CPF e e-mail. Leva menos de 1 minuto." },
               { n: "2", title: "Escolha seu curso", desc: "CHOA PMTO ou CHOA CBMTO — conteúdo, questões e ranking separados." },
-              { n: "3", title: "Escolha o pagamento", desc: "Cartão com renovação automática, Pix ou boleto pelo Mercado Pago." },
+              { n: "3", title: "Escolha o pagamento", desc: "Cartão, Pix ou boleto pelo Mercado Pago, com pagamento único." },
             ].map((s, i) => (
               <motion.div
                 key={s.n}

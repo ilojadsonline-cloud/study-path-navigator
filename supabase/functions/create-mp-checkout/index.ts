@@ -1,52 +1,43 @@
+// Pagamento com CARTÃO (crédito/débito) via Checkout Pro do Mercado Pago — pagamento único.
+// Desde out/2026 o Mercado Pago recusa, para esta aplicação, assinaturas recorrentes sem plano
+// ("This app can't create preapprovals without a plan"), então o cartão usa Preference, como o Pix.
+// O acesso é liberado pelo webhook/reconciliação pelos dias do plano comprado (metadata + external_reference).
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { resolveReturnOrigin } from "../_shared/return-origin.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
-};
-
-const logStep = (step: string, details?: any) => {
-  const detailsStr = details ? ` - ${JSON.stringify(details)}` : "";
-  console.log(`[MP-CHECKOUT] ${step}${detailsStr}`);
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
 const DEFAULT_PLAN = "pmto-mensal";
 const FALLBACK_AMOUNT = 39.99;
+const FALLBACK_DAYS = 30;
+const log = (s: string, d?: unknown) => console.log(`[MP-CARD] ${s}${d ? " - " + JSON.stringify(d) : ""}`);
+
+const json = (payload: unknown, status = 200) =>
+  new Response(JSON.stringify(payload), { headers: { ...corsHeaders, "Content-Type": "application/json" }, status });
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
-  }
+  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
     const accessToken = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
     if (!accessToken) throw new Error("MERCADOPAGO_ACCESS_TOKEN não configurado");
 
     let body: any = {};
-    try {
-      body = await req.json();
-    } catch {}
+    try { body = await req.json(); } catch { /* corpo vazio */ }
 
-    const payerEmail = (body?.email || "").trim().toLowerCase();
+    const email = String(body?.email || "").trim().toLowerCase();
+    const userId = typeof body?.userId === "string" && body.userId.length <= 64 ? body.userId : null;
     const planoSlug = String(body?.planoSlug || DEFAULT_PLAN).trim();
 
-    if (!payerEmail) {
-      return new Response(JSON.stringify({ error: "Informe o email para iniciar a assinatura." }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-        status: 400,
-      });
-    }
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(payerEmail)) {
-      return new Response(JSON.stringify({ error: "Email inválido." }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-        status: 400,
-      });
-    }
+    if (!email) return json({ error: "Informe o email para iniciar o pagamento." }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return json({ error: "Email inválido." }, 400);
+    if (!/^[a-z0-9-]{1,60}$/i.test(planoSlug)) return json({ error: "Plano indisponível." }, 400);
 
-    // Busca o plano no banco (preço e cursos vinculados)
     const admin = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
@@ -58,102 +49,73 @@ serve(async (req) => {
       .eq("slug", planoSlug)
       .maybeSingle();
 
-    if (planoSlug !== DEFAULT_PLAN && (!plano || !plano.ativo)) {
-      return new Response(JSON.stringify({ error: "Plano indisponível." }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-        status: 400,
-      });
-    }
+    if (planoSlug !== DEFAULT_PLAN && (!plano || !plano.ativo)) return json({ error: "Plano indisponível." }, 400);
 
+    // Preço e dias sempre do banco, nunca do navegador.
     const amount = plano ? Number(plano.preco_centavos) / 100 : FALLBACK_AMOUNT;
-    const reason = plano ? `Método CHOA — ${plano.nome}` : "Método CHOA — Assinatura Mensal";
-
-    // Recorrência derivada dos dias de acesso do plano (30 = mensal, 365 = anual)
-    const dias = plano ? Number(plano.dias_acesso) : 30;
-    const frequency = dias >= 360 ? 12 : Math.max(1, Math.round(dias / 30));
+    const days = plano ? Number(plano.dias_acesso) : FALLBACK_DAYS;
+    const title = plano ? `Método CHOA — ${plano.nome}` : "Método CHOA — Acesso Mensal (30 dias)";
+    const installments = days >= 360 ? 12 : 1;
 
     const origin = resolveReturnOrigin(req.headers.get("origin"));
-    // Único formato de retorno que o Mercado Pago já aceitou para assinaturas desta conta;
-    // a página de cadastro encaminha quem já está logado para a confirmação.
-    const returnPath = "/cadastro?mp_status=success";
-    // formato: choa-sub-{ts}-{planoSlug}::{email}
-    const externalReference = `choa-sub-${Date.now()}-${planoSlug}::${payerEmail}`;
+    // Mesmo formato do Pix/Boleto: o webhook lê plano e email daqui.
+    const externalReference = `choa-paid-${Date.now()}-${planoSlug}::${email}`;
+    const webhookUrl = `${Deno.env.get("SUPABASE_URL") ?? ""}/functions/v1/mercadopago-webhook`;
 
-    const preapprovalBody: any = {
-      reason,
-      external_reference: externalReference,
-      payer_email: payerEmail,
-      back_url: `${origin}${returnPath}`,
-      status: "pending",
-      auto_recurring: {
-        frequency,
-        frequency_type: "months",
-        transaction_amount: amount,
-        currency_id: "BRL",
+    const preferencePayload = {
+      items: [{ title, quantity: 1, unit_price: amount, currency_id: "BRL" }],
+      payer: { email },
+      payment_methods: {
+        excluded_payment_types: [{ id: "ticket" }, { id: "bank_transfer" }, { id: "atm" }],
+        installments,
       },
+      back_urls: {
+        success: `${origin}/pagamento/sucesso`,
+        failure: `${origin}/pagamento/falha`,
+        pending: `${origin}/pagamento/pendente`,
+      },
+      auto_return: "approved",
+      notification_url: webhookUrl,
+      external_reference: externalReference,
+      metadata: {
+        email,
+        userId,
+        plan: planoSlug,
+        plano_slug: planoSlug,
+        days,
+        payment_type: "avulso",
+        metodo: "cartao",
+      },
+      statement_descriptor: "METODOCHOA",
+      expires: false,
     };
 
+    log("Criando preference cartão", { email, planoSlug, amount, days, installments });
 
-    logStep("Criando preapproval", { email: payerEmail, planoSlug, amount });
-
-    const mpRes = await fetch("https://api.mercadopago.com/preapproval", {
+    const r = await fetch("https://api.mercadopago.com/checkout/preferences", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(preapprovalBody),
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(preferencePayload),
     });
-
-    const mpData = await mpRes.json();
-
-    if (!mpRes.ok) {
-      logStep("Erro MP preapproval", {
-        status: mpRes.status,
-        data: mpData,
-        sent: {
-          reason,
-          external_reference: externalReference,
-          back_url: preapprovalBody.back_url,
-          auto_recurring: preapprovalBody.auto_recurring,
-        },
-      });
-      return new Response(
-        JSON.stringify({
-          error: "O Mercado Pago não aceitou a criação do pagamento com cartão. Tente novamente ou use Pix/Boleto.",
-          mp_message: mpData?.message ?? null,
-          details: mpData,
-        }),
-        {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-          status: 500,
-        },
-      );
+    const data = await r.json().catch(() => null);
+    if (!r.ok) {
+      log("Erro MP preference cartão", { status: r.status, data });
+      return json({
+        error: "O Mercado Pago não aceitou o pagamento com cartão. Tente novamente ou use Pix/Boleto.",
+        mp_status: r.status,
+        mp_message: data?.message ?? null,
+        details: data,
+      }, 502);
     }
 
-    const initPoint = mpData?.init_point || mpData?.sandbox_init_point;
-    const preapprovalId = mpData?.id;
+    const checkoutUrl = data?.init_point || data?.sandbox_init_point;
+    if (!checkoutUrl) throw new Error("init_point não retornado pelo Mercado Pago");
 
-    if (!initPoint) {
-      logStep("Sem init_point", { mpData });
-      throw new Error("init_point não retornado pelo Mercado Pago");
-    }
-
-    logStep("Preapproval criado", { preapprovalId, initPoint });
-
-    return new Response(
-      JSON.stringify({ url: initPoint, preapproval_id: preapprovalId }),
-      {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-        status: 200,
-      },
-    );
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logStep("ERROR", { message: msg });
-    return new Response(JSON.stringify({ error: msg }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: 500,
-    });
+    log("Preference cartão criada", { preference_id: data?.id });
+    return json({ url: checkoutUrl, checkoutUrl, preference_id: data?.id });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    log("ERROR", { message: msg });
+    return json({ error: msg }, 500);
   }
 });

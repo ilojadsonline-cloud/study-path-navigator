@@ -136,10 +136,13 @@ const Assinatura = () => {
     if (!email) return;
     setLoadingCard(true);
     try {
-      const { data, error } = await supabase.functions.invoke("create-mp-checkout", { body: { email, planoSlug } });
+      const { data, error } = await supabase.functions.invoke("create-mp-checkout", {
+        body: { email, userId: user?.id ?? null, planoSlug },
+      });
       if (error) { toast({ title: "Erro ao iniciar pagamento", description: await readInvokeError(error), variant: "destructive" }); return; }
       if (data?.error) { toast({ title: "Erro", description: data.error, variant: "destructive" }); return; }
       if (data?.url) openCheckout(data.url);
+      else toast({ title: "Erro ao iniciar pagamento", description: "O Mercado Pago não devolveu o link. Tente novamente.", variant: "destructive" });
     } catch (err: any) {
       toast({ title: "Erro ao iniciar pagamento", description: err.message, variant: "destructive" });
     } finally { setLoadingCard(false); }
@@ -258,25 +261,26 @@ const Assinatura = () => {
         )}
 
         <div className="grid md:grid-cols-2 gap-4">
-          {/* Cartão de crédito recorrente */}
+          {/* Cartão — pagamento único (Checkout Pro) */}
           <div className="glass-card rounded-2xl p-6 border-gold/20 glow-gold flex flex-col">
             <div className="flex items-center gap-2 mb-3">
               <div className="w-10 h-10 rounded-xl gradient-gold flex items-center justify-center">
                 <CreditCard className="w-5 h-5 text-gold-foreground" />
               </div>
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-bold">
-                <Star className="w-3 h-3" /> RENOVAÇÃO AUTOMÁTICA
+                <Star className="w-3 h-3" /> {(planoAtual?.dias_acesso ?? 30) >= 360 ? "ATÉ 12X NO CARTÃO" : "CRÉDITO OU DÉBITO"}
               </div>
             </div>
             <h2 className="text-lg font-bold mb-1">Cartão de Crédito</h2>
-            <p className="text-xs text-muted-foreground mb-3">Renovação automática</p>
+            <p className="text-xs text-muted-foreground mb-3">Pagamento único</p>
             <p className="text-sm text-foreground mb-4">
-              Pague <strong>{formatPreco(planoAtual?.preco_centavos ?? 3999)} a cada {planoAtual?.dias_acesso ?? 30} dias</strong>. Cancele quando quiser.
+              Pague <strong>{formatPreco(planoAtual?.preco_centavos ?? 3999)}</strong>{(planoAtual?.dias_acesso ?? 30) >= 360 ? " (em até 12x)" : ""} e tenha acesso por
+              <strong> {planoAtual?.dias_acesso ?? 30} dias</strong>. Sem renovação automática.
             </p>
             <ul className="space-y-2 text-xs text-foreground/80 mb-5">
-              <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-success" /> Renovação sem dor de cabeça</li>
+              <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-success" /> Cartão de crédito ou débito</li>
               <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-success" /> Acesso imediato após confirmação</li>
-              <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-success" /> Cancelamento a qualquer momento</li>
+              <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-success" /> Sem cobranças futuras</li>
             </ul>
             <button
               onClick={handleCheckoutCard}
@@ -284,7 +288,7 @@ const Assinatura = () => {
               className="mt-auto w-full py-3.5 rounded-xl gradient-gold text-gold-foreground font-bold text-sm flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50"
             >
               {loadingCard ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
-              Assinar com Cartão
+              Pagar com Cartão
             </button>
           </div>
 
