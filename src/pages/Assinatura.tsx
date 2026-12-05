@@ -136,7 +136,7 @@ const Assinatura = () => {
     if (!email) return;
     setLoadingCard(true);
     try {
-      const { data, error } = await supabase.functions.invoke("create-mp-checkout", { body: { email, planoSlug, hasAccount: !!user } });
+      const { data, error } = await supabase.functions.invoke("create-mp-checkout", { body: { email, planoSlug } });
       if (error) { toast({ title: "Erro ao iniciar pagamento", description: await readInvokeError(error), variant: "destructive" }); return; }
       if (data?.error) { toast({ title: "Erro", description: data.error, variant: "destructive" }); return; }
       if (data?.url) openCheckout(data.url);

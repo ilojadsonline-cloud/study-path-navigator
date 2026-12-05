@@ -37,6 +37,12 @@ const Cadastro = () => {
     const verifyPayment = async () => {
       // Mercado Pago — usuário voltou do checkout MP (Preference: Pix/Cartão/Boleto ou assinatura recorrente)
       if (mpPaymentId || mpPreapprovalId || mpStatus === "success" || mpStatus === "approved") {
+        // Aluno que já tem conta e voltou do Mercado Pago: vai direto para a confirmação.
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session) {
+          navigate("/pagamento/sucesso", { replace: true });
+          return;
+        }
         try {
           if (mpPaymentId || mpPreapprovalId) {
             const { data, error } = await supabase.functions.invoke("verify-mp-payment", {

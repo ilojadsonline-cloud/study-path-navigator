@@ -73,8 +73,9 @@ serve(async (req) => {
     const frequency = dias >= 360 ? 12 : Math.max(1, Math.round(dias / 30));
 
     const origin = resolveReturnOrigin(req.headers.get("origin"));
-    // Quem já tem conta volta para a confirmação; quem ainda não tem, para o cadastro.
-    const returnPath = body?.hasAccount === true ? "/pagamento/sucesso" : "/cadastro?mp_status=success";
+    // Único formato de retorno que o Mercado Pago já aceitou para assinaturas desta conta;
+    // a página de cadastro encaminha quem já está logado para a confirmação.
+    const returnPath = "/cadastro?mp_status=success";
     // formato: choa-sub-{ts}-{planoSlug}::{email}
     const externalReference = `choa-sub-${Date.now()}-${planoSlug}::${payerEmail}`;
 
@@ -107,7 +108,16 @@ serve(async (req) => {
     const mpData = await mpRes.json();
 
     if (!mpRes.ok) {
-      logStep("Erro MP preapproval", { status: mpRes.status, data: mpData });
+      logStep("Erro MP preapproval", {
+        status: mpRes.status,
+        data: mpData,
+        sent: {
+          reason,
+          external_reference: externalReference,
+          back_url: preapprovalBody.back_url,
+          auto_recurring: preapprovalBody.auto_recurring,
+        },
+      });
       return new Response(
         JSON.stringify({
           error: "O Mercado Pago não aceitou a criação do pagamento com cartão. Tente novamente ou use Pix/Boleto.",
