@@ -160,6 +160,21 @@ export function CursoProvider({ children }: { children: ReactNode }) {
     return todos.filter((c) => temAcesso(c));
   }, [todos, isAdmin, temAcesso]);
 
+  // Presença online: só conta quem tem acesso válido a algum curso (ou admin).
+  // Aluno vencido que apenas abre a tela de escolha/pagamento não é "online".
+  const podeRegistrarPresenca = Boolean(user) && !loading && cursos.length > 0;
+  useEffect(() => {
+    if (!user || !podeRegistrarPresenca) return;
+    const updatePresence = () => {
+      void supabase.from("profiles")
+        .update({ last_seen_at: new Date().toISOString() } as never)
+        .eq("user_id", user.id).then(() => {});
+    };
+    updatePresence();
+    const interval = setInterval(updatePresence, 2 * 60_000);
+    return () => clearInterval(interval);
+  }, [user, podeRegistrarPresenca]);
+
   const cursoAtivo = useMemo(() => {
     if (cursos.length === 0) return null;
     return cursos.find((c) => c.slug === slug) || cursos.find((c) => c.slug === DEFAULT_SLUG) || cursos[0];

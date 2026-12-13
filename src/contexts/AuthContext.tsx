@@ -385,22 +385,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
   }, [user, checkSubscription]);
 
-  // Update last_seen_at for online presence tracking
-  useEffect(() => {
-    if (!user) return;
-
-    const updatePresence = () => {
-      supabase
-        .from("profiles")
-        .update({ last_seen_at: new Date().toISOString() } as any)
-        .eq("user_id", user.id)
-        .then(() => {});
-    };
-
-    updatePresence();
-    const interval = setInterval(updatePresence, 2 * 60_000);
-    return () => clearInterval(interval);
-  }, [user]);
+  // A presença online (last_seen_at) é registrada no CursoContext, somente
+  // para quem tem acesso válido a algum curso.
 
   // Re-check subscription every 30 minutes in background.
   // Never toggles subscriptionLoading so ProtectedRoute does not unmount

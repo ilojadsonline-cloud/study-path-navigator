@@ -55,7 +55,9 @@ function notifyTimerUpdated(state: TimerState) {
 
 export function useStudyTimer() {
   const { user } = useAuth();
-  const { cursoId } = useCurso();
+  const { cursoId, cursos, loading: cursoLoading } = useCurso();
+  // O tempo de estudo só conta para quem tem acesso válido a algum curso.
+  const hasCourse = !cursoLoading && cursos.length > 0;
   const stateRef = useRef<TimerState>(loadState());
 
   const markActive = useCallback(() => {
@@ -65,7 +67,7 @@ export function useStudyTimer() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !hasCourse) return;
 
     const state = stateRef.current;
     const resetForNewSession = () => {
@@ -212,5 +214,5 @@ export function useStudyTimer() {
           .eq("id", state.sessionId);
       }
     };
-  }, [user, markActive]);
+  }, [user, hasCourse, markActive]);
 }
