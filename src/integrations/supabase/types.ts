@@ -2107,6 +2107,7 @@ export type Database = {
           user_id: string
         }[]
       }
+      has_any_valid_access: { Args: { _user_id?: string }; Returns: boolean }
       has_curso_access: {
         Args: { _curso_slug: string; _user_id?: string }
         Returns: boolean
