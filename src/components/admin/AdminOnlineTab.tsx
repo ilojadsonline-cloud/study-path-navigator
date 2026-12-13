@@ -33,7 +33,7 @@ export function AdminOnlineTab() {
     const valid = new Set<string>();
     if (ids.length) {
       const [{ data: acessos }, { data: admins }] = await Promise.all([
-        supabase.from("acessos_curso").select("user_id, ativo, starts_at, expires_at").in("user_id", ids),
+        supabase.from("acessos_curso").select("user_id, curso_id, ativo, starts_at, expires_at").in("user_id", ids),
         supabase.from("user_roles").select("user_id").eq("role", "admin").in("user_id", ids),
       ]);
       const now = Date.now();

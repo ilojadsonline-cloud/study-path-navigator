@@ -8,3 +8,4 @@
 - Every course grant carries a finite `expires_at` derived from a plan's days, manual admin grants included (`stackAccessDays` in `src/lib/access-validity.ts`); the owner does not allow open-ended access.
 - Build Mercado Pago return URLs only with `resolveReturnOrigin` (`_shared/return-origin.ts`); Mercado Pago rejects preview hosts containing `--`, so unknown origins fall back to the official domain.
 - Card checkout uses a one-time Checkout Pro preference (`create-mp-checkout`), not `/preapproval`: Mercado Pago blocks plan-less preapprovals for this app ("This app can't create preapprovals without a plan").
+- Online presence (`profiles.last_seen_at`) and study time (`study_sessions`) are recorded only for users with valid course access; the database enforces it (`has_any_valid_access`), so expired students never look active in admin views.

@@ -7,9 +7,12 @@ vi.mock("@/contexts/AuthContext", () => {
     subscriptionEnd: "2026-10-22T11:13:00Z" };
   return { useAuth: () => auth };
 });
+const presence = vi.hoisted(() => ({ updates: 0 }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {
   functions: { invoke: async () => ({ error: null }) },
-  from: (table: string) => ({ select: () => ({
+  from: (table: string) => ({
+    update: () => { presence.updates += 1; return { eq: async () => ({ error: null }) }; },
+    select: () => ({
     order: async () => ({ data: [{ id: "pmto", slug: "pmto", ativo: true }] }),
     eq: async () => ({ data: table === "acessos_curso" ? [{
       curso_id: "pmto", ativo: true, starts_at: "2026-09-21T11:13:00Z", expires_at: "2026-10-21T11:13:00Z",
@@ -30,5 +33,17 @@ describe("open course session", () => {
     expect(screen.getByText("allowed")).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(1001); });
     expect(screen.getByText("denied")).toBeInTheDocument();
+  });
+
+  it("stops marking the student as online once the access has expired", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-21T11:12:59Z"));
+    presence.updates = 0;
+    await act(async () => { render(<CursoProvider><AccessProbe /></CursoProvider>); });
+    expect(presence.updates).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1001); });
+    expect(screen.getByText("denied")).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+    expect(presence.updates).toBe(1);
   });
 });
